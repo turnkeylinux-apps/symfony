@@ -20,6 +20,10 @@ cat > "$fixture/bin/git" <<'EOF'
 case " $* " in
   *framework-bundle*)
     [[ ${SCENARIO:-} != network-error ]] || exit 1
+    if [[ ${SCENARIO:-} = partial-network-error ]]; then
+      printf '%s\n' '1111111111111111111111111111111111111111 refs/tags/v7.4.24'
+      exit 1
+    fi
     if [[ ${SCENARIO:-} = global-only ]]; then
       printf '%s\n' '9014dc179c0d9b91d86849e3318202b2a1e92353 refs/tags/v7.4.24'
     elif [[ ${SCENARIO:-} = downgrade ]]; then
@@ -62,7 +66,7 @@ plan=$($UPDATER --apply --dry-run)
 grep -Fxq 'bundle=7.4.24' <<<"$plan"
 grep -Fxq 'kernel=7.4.25' <<<"$plan"
 
-for scenario in invalid-release missing-kernel network-error downgrade; do
+for scenario in invalid-release missing-kernel network-error partial-network-error downgrade; do
     if SCENARIO=$scenario "$UPDATER" --check >"$fixture/$scenario.out" 2>&1; then
         echo "Updater accepted invalid scenario: $scenario" >&2
         exit 1

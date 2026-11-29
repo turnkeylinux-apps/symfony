@@ -24,12 +24,16 @@ install -d "$WEBROOT"
 tar -xzf "$archive" --strip-components=1 -C "$WEBROOT"
 rm -f "$archive"
 
+# Reproduce the released dependency graph and recipe-generated project files.
+# The instance-specific secrets are generated below and at first boot.
+cp -a /usr/local/src/symfony-app/scaffold/. "$WEBROOT/"
+
 cd "$WEBROOT"
 export COMPOSER_ALLOW_SUPERUSER=1
 export COMPOSER_NO_INTERACTION=1
-composer install --no-ansi --no-progress --prefer-dist
-composer require --no-ansi --no-progress --prefer-dist --with-all-dependencies \
-    "symfony/framework-bundle:$FRAMEWORK_VERSION" symfony/orm-pack
+composer validate --no-check-publish
+composer install --no-ansi --no-progress --prefer-dist --no-scripts
+composer run-script post-install-cmd --no-ansi
 sed -i '/^[[:space:]]*server_version:/d' config/packages/doctrine.yaml
 
 installed_version=$(php -r \

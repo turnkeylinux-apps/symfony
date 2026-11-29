@@ -1,6 +1,8 @@
 turnkey-symfony-19.1 (1) turnkey; urgency=medium
 
   * Build with the Symfony FrameworkBundle version shipped in 19.0.5.
+  * Preserve the shipped Composer dependencies and recipe configuration when
+    rebuilding the sample application.
 
  -- Liraz Siri <liraz@liraz.org>  Sun, 29 Nov 2026 14:00:00 +0000
 

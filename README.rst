@@ -17,7 +17,7 @@ and on top of that:
    - Apache serves the public front controller over HTTP and HTTPS.
    - ``turnkey-symfony`` runs the framework console as the web user.
    - ``turnkey-symfony-update`` checks and applies supervised LTS patch
-     updates from verified official FrameworkBundle tags.
+     updates using verified official FrameworkBundle and HttpKernel tags.
 
    **Security note**: Updates to Symfony may require supervision so
    they **ARE NOT** configured to install automatically. See the

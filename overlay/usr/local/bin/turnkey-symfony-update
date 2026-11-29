@@ -1,9 +1,11 @@
 #!/bin/bash -e
+set -o pipefail
 
 APP_ROOT=/var/www/symfony
 SOURCE_FILE=/usr/local/share/turnkey-symfony/source
 RELEASE_URL=https://symfony.com/releases/7.4.json
 FRAMEWORK_REMOTE=https://github.com/symfony/framework-bundle.git
+KERNEL_REMOTE=https://github.com/symfony/http-kernel.git
 
 usage() {
     echo "usage: turnkey-symfony-update --check | --apply [--dry-run]" >&2
@@ -37,26 +39,48 @@ installed_version=$(
     cd "$APP_ROOT"
     php -r 'require "vendor/autoload.php"; echo Symfony\Component\HttpKernel\Kernel::VERSION;'
 )
-installed_commit=$(
+lock_field() {
     php -r '
         $lock = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
         foreach ($lock["packages"] as $package) {
-            if ($package["name"] === "symfony/framework-bundle") {
-                echo $package["source"]["reference"];
+            if ($package["name"] === $argv[2]) {
+                echo $argv[3] === "version" ? ltrim($package["version"], "v") : $package["source"]["reference"];
                 exit;
             }
         }
         exit(1);
-    ' "$APP_ROOT/composer.lock"
-)
+    ' "$APP_ROOT/composer.lock" "$1" "$2"
+}
+installed_bundle=$(lock_field symfony/framework-bundle version)
+installed_commit=$(lock_field symfony/framework-bundle reference)
+installed_kernel=$(lock_field symfony/http-kernel version)
+installed_kernel_commit=$(lock_field symfony/http-kernel reference)
+[[ $installed_bundle =~ ^7\.4\.[0-9]+$ && $installed_kernel =~ ^7\.4\.[0-9]+$ && \
+   $installed_commit =~ ^[0-9a-f]{40}$ && $installed_kernel_commit =~ ^[0-9a-f]{40}$ ]] || {
+    echo "Installed Symfony component provenance is invalid" >&2
+    exit 1
+}
 
 . "$SOURCE_FILE"
+installed_release=${symfony_release:-$framework_version}
+[[ $installed_release =~ ^7\.4\.[0-9]+$ ]] || {
+    echo "Installed Symfony release record is invalid" >&2
+    exit 1
+}
 [[ $framework_version = "$installed_version" ]] || {
     echo "Installed Symfony version does not match its source record" >&2
     exit 1
 }
 [[ $framework_commit = "$installed_commit" ]] || {
     echo "Installed FrameworkBundle commit does not match its source record" >&2
+    exit 1
+}
+[[ $installed_version = "$installed_kernel" && ${framework_tag:-} = "v$installed_bundle" ]] || {
+    echo "Installed Symfony components do not match their source record" >&2
+    exit 1
+}
+[[ -z ${http_kernel_commit:-} || $http_kernel_commit = "$installed_kernel_commit" ]] || {
+    echo "Installed HttpKernel commit does not match its source record" >&2
     exit 1
 }
 
@@ -70,34 +94,57 @@ latest_version=$(php -r '
     exit 1
 }
 
-latest_commit=$(git ls-remote "$FRAMEWORK_REMOTE" \
-    "refs/tags/v$latest_version^{}" | awk 'NR == 1 { print $1 }')
-if [[ -z $latest_commit ]]; then
-    latest_commit=$(git ls-remote "$FRAMEWORK_REMOTE" \
-        "refs/tags/v$latest_version" | awk 'NR == 1 { print $1 }')
-fi
-[[ $latest_commit =~ ^[0-9a-f]{40}$ ]] || {
-    echo "The official FrameworkBundle tag could not be resolved" >&2
+resolve_component() {
+    local refs version commit
+    refs=$(git ls-remote --tags "$1" 'refs/tags/v7.4.*')
+    version=$(php -r '
+        $best = "";
+        foreach (explode("\n", stream_get_contents(STDIN)) as $line) {
+            if (preg_match("~^[0-9a-f]{40}\\s+refs/tags/v(7\\.4\\.(?:0|[1-9][0-9]*))(?:\\^\\{\\})?$~", $line, $m)
+                && version_compare($m[1], $argv[1], "<=")
+                && ($best === "" || version_compare($m[1], $best, ">"))) $best = $m[1];
+        }
+        echo $best;
+    ' "$latest_version" <<<"$refs")
+    [[ $version =~ ^7\.4\.(0|[1-9][0-9]*)$ ]] || return 1
+    commit=$(awk -v tag="refs/tags/v$version^{}" '$2 == tag { print $1; exit }' <<<"$refs")
+    if [[ -z $commit ]]; then
+        commit=$(awk -v tag="refs/tags/v$version" '$2 == tag { print $1; exit }' <<<"$refs")
+    fi
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 1
+    printf '%s %s\n' "$version" "$commit"
+}
+bundle_selection=$(resolve_component "$FRAMEWORK_REMOTE") &&
+kernel_selection=$(resolve_component "$KERNEL_REMOTE") || {
+    echo "The official Symfony component tags could not be resolved" >&2
+    exit 1
+}
+read -r bundle_version latest_commit <<<"$bundle_selection"
+read -r kernel_version kernel_commit <<<"$kernel_selection"
+php -r 'exit(version_compare($argv[1], $argv[2], ">=") && version_compare($argv[3], $argv[4], ">=") && version_compare($argv[5], $argv[6], ">=") ? 0 : 1);' \
+    "$bundle_version" "$installed_bundle" "$kernel_version" "$installed_kernel" "$latest_version" "$installed_release" || {
+    echo "The official component selection would downgrade the installed application" >&2
     exit 1
 }
 
 status=update-available
-[[ $installed_version = "$latest_version" && $installed_commit = "$latest_commit" ]] \
+[[ $installed_release = "$latest_version" && $installed_bundle = "$bundle_version" && $installed_commit = "$latest_commit" && \
+   $installed_kernel = "$kernel_version" && $installed_kernel_commit = "$kernel_commit" ]] \
     && status=up-to-date
 
 if [[ $mode = --check ]]; then
-    printf 'installed=%s\ninstalled_commit=%s\nlatest=%s\n' \
-        "$installed_version" "$installed_commit" "$latest_version"
-    printf 'candidate=%s\ntag=v%s\nchannel=official-7.4-lts\nstatus=%s\n' \
-        "$latest_commit" "$latest_version" "$status"
+    printf 'installed=%s\ninstalled_commit=%s\ninstalled_release=%s\nlatest=%s\n' \
+        "$installed_version" "$installed_commit" "$installed_release" "$latest_version"
+    printf 'bundle=%s\ncandidate=%s\ntag=v%s\nkernel=%s\nkernel_commit=%s\nchannel=official-7.4-lts\nstatus=%s\n' \
+        "$bundle_version" "$latest_commit" "$bundle_version" "$kernel_version" "$kernel_commit" "$status"
     exit 0
 fi
 
 if $dry_run; then
     printf 'mode=apply-dry-run\ntarget=%s\ncandidate=%s\n' \
         "$latest_version" "$latest_commit"
-    printf 'tag=v%s\nverified=official-framework-bundle-tag\nstatus=%s\n' \
-        "$latest_version" "$status"
+    printf 'bundle=%s\ntag=v%s\nkernel=%s\nkernel_commit=%s\nverified=official-framework-bundle-tag\nstatus=%s\n' \
+        "$bundle_version" "$bundle_version" "$kernel_version" "$kernel_commit" "$status"
     exit 0
 fi
 
@@ -107,7 +154,7 @@ fi
 }
 
 if [[ $status = up-to-date ]]; then
-    echo "Symfony $installed_version is already current"
+    echo "Symfony $installed_release is already current"
     exit 0
 fi
 
@@ -115,37 +162,36 @@ cd "$APP_ROOT"
 export COMPOSER_ALLOW_SUPERUSER=1
 export COMPOSER_NO_INTERACTION=1
 composer require --no-ansi --no-progress --prefer-dist --with-all-dependencies \
-    "symfony/framework-bundle:$latest_version"
+    "symfony/framework-bundle:$bundle_version" "symfony/http-kernel:$kernel_version"
 composer install --no-ansi --no-progress --prefer-dist --no-dev --optimize-autoloader
 
 updated_version=$(php -r \
     'require "vendor/autoload.php"; echo Symfony\Component\HttpKernel\Kernel::VERSION;')
-updated_commit=$(php -r '
-    $lock = json_decode(file_get_contents("composer.lock"), true, 512, JSON_THROW_ON_ERROR);
-    foreach ($lock["packages"] as $package) {
-        if ($package["name"] === "symfony/framework-bundle") {
-            echo $package["source"]["reference"];
-            exit;
-        }
-    }
-    exit(1);
-')
-[[ $updated_version = "$latest_version" && $updated_commit = "$latest_commit" ]] || {
+updated_commit=$(lock_field symfony/framework-bundle reference)
+updated_bundle=$(lock_field symfony/framework-bundle version)
+updated_kernel=$(lock_field symfony/http-kernel version)
+updated_kernel_commit=$(lock_field symfony/http-kernel reference)
+[[ $updated_version = "$kernel_version" && $updated_kernel = "$kernel_version" && \
+   $updated_bundle = "$bundle_version" && $updated_commit = "$latest_commit" && \
+   $updated_kernel_commit = "$kernel_commit" ]] || {
     echo "Composer did not install the verified Symfony release" >&2
     exit 1
 }
 
 source_tmp=$(mktemp)
-sed -e "s/^framework_version=.*/framework_version=$latest_version/" \
+sed -e "s/^framework_version=.*/framework_version=$kernel_version/" \
     -e "s/^framework_commit=.*/framework_commit=$latest_commit/" \
-    -e "s/^framework_tag=.*/framework_tag=v$latest_version/" \
+    -e "s/^framework_tag=.*/framework_tag=v$bundle_version/" \
+    -e '/^http_kernel_commit=/d' \
+    -e '/^symfony_release=/d' \
     -e "s/^composer_lock_sha256=.*/composer_lock_sha256=$(sha256sum composer.lock | awk '{print $1}')/" \
     "$SOURCE_FILE" > "$source_tmp"
+printf 'http_kernel_commit=%s\nsymfony_release=%s\n' "$kernel_commit" "$latest_version" >> "$source_tmp"
 chmod 0644 "$source_tmp"
 mv "$source_tmp" "$SOURCE_FILE"
 chown -R root:root "$APP_ROOT"
 chown -R www-data:www-data "$APP_ROOT/var"
 chown root:www-data "$APP_ROOT/.env.local"
 runuser -u www-data -- php bin/console cache:clear --env=prod --no-debug
-printf 'updated=%s\ncommit=%s\ntag=v%s\n' \
-    "$latest_version" "$latest_commit" "$latest_version"
+printf 'updated=%s\nbundle=%s\ncommit=%s\ntag=v%s\nkernel=%s\nkernel_commit=%s\n' \
+    "$latest_version" "$bundle_version" "$latest_commit" "$bundle_version" "$kernel_version" "$kernel_commit"

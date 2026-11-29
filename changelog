@@ -1,5 +1,7 @@
 turnkey-symfony-19.1 (1) turnkey; urgency=medium
 
+  * Discover and verify FrameworkBundle and HttpKernel patch tags separately
+    so a Symfony release without a matching split-package tag can be checked.
   * Build with the Symfony FrameworkBundle version shipped in 19.0.5.
   * Preserve the shipped Composer dependencies and recipe configuration when
     rebuilding the sample application.

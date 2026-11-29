@@ -85,17 +85,23 @@ require_contains "$secure_page" \
 check_output=$(turnkey-symfony-update --check)
 latest=$(awk -F= '$1 == "latest" { print $2 }' <<<"$check_output")
 candidate=$(awk -F= '$1 == "candidate" { print $2 }' <<<"$check_output")
+bundle=$(awk -F= '$1 == "bundle" { print $2 }' <<<"$check_output")
+kernel=$(awk -F= '$1 == "kernel" { print $2 }' <<<"$check_output")
+kernel_commit=$(awk -F= '$1 == "kernel_commit" { print $2 }' <<<"$check_output")
 tag=$(awk -F= '$1 == "tag" { print $2 }' <<<"$check_output")
 [[ $latest =~ ^7\.4\.[0-9]+$ ]] || fail "updater returned an invalid LTS patch"
 [[ $candidate =~ ^[0-9a-f]{40}$ ]] || fail "updater returned an invalid candidate commit"
-[[ $tag = "v$latest" ]] || fail "updater tag and version differ"
+[[ $bundle =~ ^7\.4\.[0-9]+$ && $tag = "v$bundle" ]] || fail "updater bundle tag is invalid"
+[[ $kernel =~ ^7\.4\.[0-9]+$ && $kernel_commit =~ ^[0-9a-f]{40}$ ]] || fail "updater kernel target is invalid"
 require_contains "$check_output" "channel=official-7.4-lts" "updater check"
 
 apply_plan=$(turnkey-symfony-update --apply --dry-run)
 require_contains "$apply_plan" "mode=apply-dry-run" "updater apply plan"
 require_contains "$apply_plan" "target=$latest" "updater apply plan"
 require_contains "$apply_plan" "candidate=$candidate" "updater apply plan"
-require_contains "$apply_plan" "tag=v$latest" "updater apply plan"
+require_contains "$apply_plan" "tag=v$bundle" "updater apply plan"
+require_contains "$apply_plan" "kernel=$kernel" "updater apply plan"
+require_contains "$apply_plan" "kernel_commit=$kernel_commit" "updater apply plan"
 require_contains "$apply_plan" "verified=official-framework-bundle-tag" "updater apply plan"
 
 echo "PASS: sample app, MariaDB, Symfony console, Apache, provenance, and updater"
@@ -106,7 +112,7 @@ package_source=official Symfony skeleton v$skeleton_version at $skeleton_commit
 installed_version=Symfony $framework_version, FrameworkBundle $framework_commit
 runtime_checks=sample app, MariaDB, Symfony console, Apache, and provenance passed
 updater_command=turnkey-symfony-update --check; turnkey-symfony-update --apply --dry-run
-updater_result=target v$latest at verified FrameworkBundle commit $candidate
+updater_result=Symfony v$latest; FrameworkBundle v$bundle at $candidate; HttpKernel v$kernel at $kernel_commit
 updater_channel=official Symfony 7.4 LTS
 integrity_evidence=skeleton SHA256 $skeleton_sha256; Composer lock SHA256 $composer_lock_sha256
 EOF

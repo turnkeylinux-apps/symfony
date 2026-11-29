@@ -161,7 +161,9 @@ fi
 cd "$APP_ROOT"
 export COMPOSER_ALLOW_SUPERUSER=1
 export COMPOSER_NO_INTERACTION=1
-backup=$(mktemp -d)
+backup_root=/var/backups/turnkey-symfony-updates
+install -d -m 0700 "$backup_root"
+backup=$(mktemp -d "$backup_root/update.XXXXXXXX")
 if ! cp -p composer.json "$backup/composer.json" || ! cp -p composer.lock "$backup/composer.lock"; then
     rm -rf -- "$backup"
     echo "Unable to save the Composer manifest and lock before updating" >&2
@@ -171,7 +173,7 @@ restore_manifest_on_failure() {
     local result=$?
     trap - EXIT
     if (( result != 0 )); then
-        if cmp -s composer.lock "$backup/composer.lock" && cp -p "$backup/composer.json" composer.json; then
+        if ! $composer_complete && cmp -s composer.lock "$backup/composer.lock" && cp -p "$backup/composer.json" composer.json; then
             echo "Composer update failed; the original manifest was restored. Check installed packages before retrying." >&2
         else
             echo "Composer update failed and the manifest was not restored. Inspect the lock and installed packages before retrying; the original files are in $backup." >&2
@@ -181,13 +183,13 @@ restore_manifest_on_failure() {
     rm -rf -- "$backup"
     exit "$result"
 }
+composer_complete=false
 trap restore_manifest_on_failure EXIT
 composer require --no-ansi --no-interaction --no-update \
     "symfony/framework-bundle:$bundle_version" "symfony/http-kernel:$kernel_version"
 composer update 'symfony/*' --with-all-dependencies --no-ansi --no-progress \
     --prefer-dist --no-dev --optimize-autoloader
-trap - EXIT
-rm -rf -- "$backup"
+composer_complete=true
 
 updated_version=$(php -r \
     'require "vendor/autoload.php"; echo Symfony\Component\HttpKernel\Kernel::VERSION;')
@@ -217,5 +219,7 @@ chown -R root:root "$APP_ROOT"
 chown -R www-data:www-data "$APP_ROOT/var"
 chown root:www-data "$APP_ROOT/.env.local"
 runuser -u www-data -- php bin/console cache:clear --env=prod --no-debug
+trap - EXIT
+rm -rf -- "$backup"
 printf 'updated=%s\nbundle=%s\ncommit=%s\ntag=v%s\nkernel=%s\nkernel_commit=%s\n' \
     "$latest_version" "$bundle_version" "$latest_commit" "$bundle_version" "$kernel_version" "$kernel_commit"

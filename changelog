@@ -1,3 +1,9 @@
+turnkey-symfony-19.1 (1) turnkey; urgency=medium
+
+  * Build with the Symfony FrameworkBundle version shipped in 19.0.5.
+
+ -- Liraz Siri <liraz@liraz.org>  Sun, 29 Nov 2026 14:00:00 +0000
+
 turnkey-symfony-19.0.3 (1) turnkey; urgency=medium
 
   * Highlights:

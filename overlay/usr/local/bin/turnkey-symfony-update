@@ -204,6 +204,10 @@ updated_kernel_commit=$(lock_field symfony/http-kernel reference)
     exit 1
 }
 
+chown -R root:root "$APP_ROOT"
+chown -R www-data:www-data "$APP_ROOT/var"
+chown root:www-data "$APP_ROOT/.env.local"
+runuser -u www-data -- php bin/console cache:clear --env=prod --no-debug
 source_tmp=$(mktemp)
 sed -e "s/^framework_version=.*/framework_version=$kernel_version/" \
     -e "s/^framework_commit=.*/framework_commit=$latest_commit/" \
@@ -215,10 +219,6 @@ sed -e "s/^framework_version=.*/framework_version=$kernel_version/" \
 printf 'http_kernel_commit=%s\nsymfony_release=%s\n' "$kernel_commit" "$latest_version" >> "$source_tmp"
 chmod 0644 "$source_tmp"
 mv "$source_tmp" "$SOURCE_FILE"
-chown -R root:root "$APP_ROOT"
-chown -R www-data:www-data "$APP_ROOT/var"
-chown root:www-data "$APP_ROOT/.env.local"
-runuser -u www-data -- php bin/console cache:clear --env=prod --no-debug
 trap - EXIT
 rm -rf -- "$backup"
 printf 'updated=%s\nbundle=%s\ncommit=%s\ntag=v%s\nkernel=%s\nkernel_commit=%s\n' \
